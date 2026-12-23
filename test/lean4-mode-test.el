@@ -64,26 +64,51 @@
 
 ;;; LSP workspace root.
 
-(ert-deftest lean4-test-mode-workspace-root-is-the-outermost-toolchain ()
-  "A file in a child package is served by its parent project.
-`lean4-create-lsp-workspace' keeps walking up past the nearest
-lean-toolchain and registers the outermost one, so that editing a file
-in a sub-package uses the settings of the project that contains it."
-  (lean4-test-with-directory root '("lean-toolchain"
-                                    "pkg/lean-toolchain"
-                                    "pkg/Sub/Mod.lean")
-    ;; Only meaningful if no ancestor of the temporary directory has a
-    ;; lean-toolchain of its own.
-    (skip-unless (not (locate-dominating-file
-                       (file-name-directory (directory-file-name root))
-                       "lean-toolchain")))
+(defun lean4-test-mode--workspace-folders (files file)
+  "Return the workspace folders registered for FILE.
+FILES are created in a temporary directory first, as by
+`lean4-test-with-directory', and FILE is relative to it, as are the
+returned folders.  Skip the test if an ancestor of the temporary
+directory has a lean-toolchain of its own."
+  (lean4-test-with-directory dir files
+    (when (locate-dominating-file
+           (file-name-directory (directory-file-name dir))
+           "lean-toolchain")
+      (ert-skip "An ancestor of the temporary directory has a lean-toolchain"))
     (let (added)
       (cl-letf (((symbol-function 'lsp-workspace-folders-add)
-                 (lambda (dir) (push dir added))))
-        (lean4-test-with-file-buffer (expand-file-name "pkg/Sub/Mod.lean" root)
+                 (lambda (folder) (push folder added))))
+        (lean4-test-with-file-buffer (expand-file-name file dir)
           (lean4-create-lsp-workspace)))
-      (should (equal 1 (length added)))
-      (should (equal (file-truename root) (file-truename (car added)))))))
+      (mapcar (lambda (folder)
+                (file-relative-name (file-truename folder) (file-truename dir)))
+              added))))
+
+(ert-deftest lean4-test-mode-workspace-root-of-a-lake-dependency ()
+  "A file in a Lake dependency is served by the project that uses it.
+`lean4-create-lsp-workspace' walks up past the lean-toolchain of a
+package checked out in \".lake/packages\", so that editing a file in a
+dependency uses the settings of the project that depends on it."
+  (should (equal '("./")
+                 (lean4-test-mode--workspace-folders
+                  '("lean-toolchain"
+                    ".lake/packages/dep/lean-toolchain"
+                    ".lake/packages/dep/Sub/Mod.lean")
+                  ".lake/packages/dep/Sub/Mod.lean"))))
+
+(ert-deftest lean4-test-mode-workspace-root-of-a-nested-project ()
+  "A Lean project nested in another one gets a workspace of its own.
+This is the case of, e.g., a git worktree in a subdirectory of the main
+checkout.  Its own Lake dependencies are served by it, too."
+  (let ((files '("lean-toolchain"
+                 "wt/lean-toolchain"
+                 "wt/Sub/Mod.lean"
+                 "wt/.lake/packages/dep/lean-toolchain"
+                 "wt/.lake/packages/dep/Sub/Mod.lean")))
+    (should (equal '("wt/") (lean4-test-mode--workspace-folders
+                             files "wt/Sub/Mod.lean")))
+    (should (equal '("wt/") (lean4-test-mode--workspace-folders
+                             files "wt/.lake/packages/dep/Sub/Mod.lean")))))
 
 (ert-deftest lean4-test-mode-workspace-root-needs-a-toolchain ()
   "With no lean-toolchain above the file, no workspace folder is added."
