@@ -192,21 +192,36 @@ enabled and disabled respectively.")
   (setq-local lsp-semantic-tokens-enable t)
   (lean4-create-lsp-workspace))
 
+(defun lean4--lake-package-parent (dir)
+  "Return the root of the project that has DIR as a Lake dependency.
+
+Lake checks out the dependencies of a project into
+\".lake/packages/NAME\" under the project root.  If DIR is such a
+checkout, return that project root; otherwise return nil."
+  (let* ((dir (directory-file-name (expand-file-name dir)))
+         (packages (directory-file-name (file-name-directory dir)))
+         (lake (directory-file-name (file-name-directory packages))))
+    (when (and (equal (file-name-nondirectory packages) "packages")
+               (equal (file-name-nondirectory lake) ".lake"))
+      (file-name-directory lake))))
+
 (defun lean4-create-lsp-workspace ()
   "Create an LSP workspace.
 
-Starting from `(buffer-file-name)`, repeatedly look up the
-directory hierarchy for a directory containing a file
-\"lean-toolchain\", and use the last such directory found, if any.
-This allows us to edit files in child packages using the settings
-of the parent project."
+Starting from `(buffer-file-name)`, look up the directory hierarchy
+for a directory containing a file \"lean-toolchain\".  If that
+directory is a dependency checked out by Lake into
+\".lake/packages/NAME\", continue from the project that depends on
+it.  This allows us to edit files in dependencies using the settings
+of the parent project, while a Lean project nested in another one for
+any other reason (e.g., a git worktree in a subdirectory) gets a
+workspace of its own."
   (let (root)
     (when-let* ((file-name (buffer-file-name)))
-      (while-let ((dir (locate-dominating-file file-name "lean-toolchain")))
-        ;; We found a toolchain file, but maybe it belongs to a package.
-        ;; Continue looking until there are no more toolchain files.
+      (while-let ((dir (and file-name
+                            (locate-dominating-file file-name "lean-toolchain"))))
         (setq root dir
-              file-name (file-name-directory (directory-file-name dir)))))
+              file-name (lean4--lake-package-parent dir))))
     (when root
       (lsp-workspace-folders-add root))))
 
