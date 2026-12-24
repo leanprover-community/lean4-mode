@@ -116,7 +116,7 @@ packages from remote source repositories.
 *** Doom-Emacs
 
 If you use Doom-Emacs, you can place the following code in your Doom
-initialization file:
+~packages.el~ file:
 
 #+begin_src elisp
 (package! lean4-mode
